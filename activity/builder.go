@@ -40,6 +40,7 @@ type Builder struct {
 	skipResPermCheck        bool
 	mu                      sync.RWMutex
 	logModelBuilders        map[*presets.Builder]*presets.ModelBuilder
+	editSummaryFunc         EditSummaryFunc
 }
 
 // @snippet_end
@@ -56,6 +57,11 @@ func (ab *Builder) WrapLogModelInstall(w func(presets.ModelInstallFunc) presets.
 
 func (ab *Builder) PermPolicy(v *perm.PolicyBuilder) *Builder {
 	ab.permPolicy = v
+	return ab
+}
+
+func (ab *Builder) EditSummaryFunc(v EditSummaryFunc) *Builder {
+	ab.editSummaryFunc = v
 	return ab
 }
 

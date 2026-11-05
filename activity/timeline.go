@@ -38,6 +38,10 @@ type TimelineCompo struct {
 	ModelLink string `json:"model_link"`
 }
 
+// EditSummaryFunc renders the timeline's line for an edit from its diffs, in
+// place of the count of fields. A nil result keeps the count.
+type EditSummaryFunc func(evCtx *web.EventContext, log *ActivityLog, diffs []Diff) h.HTMLComponent
+
 func (c *TimelineCompo) CompoID() string {
 	return fmt.Sprintf("TimelineCompo:%s", c.ID)
 }
@@ -103,6 +107,12 @@ func (c *TimelineCompo) humanContent(ctx context.Context, log *ActivityLog) h.HT
 		diffs := []Diff{}
 		if err := json.Unmarshal([]byte(log.Detail), &diffs); err != nil {
 			return h.Text(fmt.Sprintf("Failed to unmarshal detail: %v", err))
+		}
+
+		if f := c.ab.editSummaryFunc; f != nil {
+			if summary := f(evCtx, log, diffs); summary != nil {
+				return summary
+			}
 		}
 
 		// logModelBuilder := c.ab.GetLogModelBuilder(c.mb.GetPresetsBuilder())
