@@ -86,3 +86,85 @@ func TestMenuOrder_NotInMenu_NotRenderedInUnordered(t *testing.T) {
 	assert.NotContains(t, html, "Hidden Container", "models marked InMenu(false) must not appear in unordered menus")
 	assert.NotContains(t, html, "menu-order-test-hidden-containers", "hidden model URI must not be in menus or search index")
 }
+
+type menuOrderTestInvoiceError struct{}
+
+func TestMenuOrder_ActiveSelectionPrefersQueryMatch(t *testing.T) {
+	cases := []struct {
+		name          string
+		method        string
+		target        string
+		wantSelection string
+		notSelection  string
+	}{
+		{
+			name:          "GET filtered orders selects Invoice Errors",
+			method:        http.MethodGet,
+			target:        "/admin/orders?f_issues=orders-paid-without-invoice",
+			wantSelection: `selection: ["Invoice Errors"]`,
+			notSelection:  `selection: ["Orders"]`,
+		},
+		{
+			name:          "POST reload filtered orders selects Invoice Errors",
+			method:        http.MethodPost,
+			target:        "/admin/orders?__execute_event__=__reload__&f_issues=orders-paid-without-invoice",
+			wantSelection: `selection: ["Invoice Errors"]`,
+			notSelection:  `selection: ["Orders"]`,
+		},
+		{
+			name:          "GET filtered orders with extra filter selects Invoice Errors",
+			method:        http.MethodGet,
+			target:        "/admin/orders?f_issues=orders-paid-without-invoice&f_status=paid",
+			wantSelection: `selection: ["Invoice Errors"]`,
+			notSelection:  `selection: ["Orders"]`,
+		},
+		{
+			name:          "GET plain orders selects Orders",
+			method:        http.MethodGet,
+			target:        "/admin/orders",
+			wantSelection: `selection: ["Orders"]`,
+			notSelection:  `selection: ["Invoice Errors"]`,
+		},
+		{
+			name:          "GET orders with different issue filter selects Orders",
+			method:        http.MethodGet,
+			target:        "/admin/orders?f_issues=other-issue",
+			wantSelection: `selection: ["Orders"]`,
+			notSelection:  `selection: ["Invoice Errors"]`,
+		},
+		{
+			name:          "GET order detail selects Orders",
+			method:        http.MethodGet,
+			target:        "/admin/orders/197245",
+			wantSelection: `selection: ["Orders"]`,
+			notSelection:  `selection: ["Invoice Errors"]`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for iter := 0; iter < 20; iter++ {
+				pb := New().URIPrefix("/admin")
+				pb.Model(&menuOrderTestOrder{}).URIName("orders").Label("Orders")
+				pb.Model(&menuOrderTestInvoiceError{}).
+					URIName("invoice-errors").
+					Label("Invoice Errors").
+					Link("/admin/orders?f_issues=orders-paid-without-invoice")
+				pb.MenuOrder(
+					pb.MenuGroup("E-Commerce").SubItems("orders", "invoice-errors").Icon("mdi-cart"),
+				)
+
+				ctx := &web.EventContext{R: httptest.NewRequest(tc.method, tc.target, http.NoBody)}
+				comp := pb.menuOrder.CreateMenus(ctx)
+
+				var buf bytes.Buffer
+				require.NoError(t, h.Fprint(&buf, comp, context.Background()))
+				html := buf.String()
+
+				assert.Contains(t, html, tc.wantSelection)
+				assert.Contains(t, html, `menuOpened: ["E-Commerce"]`)
+				assert.NotContains(t, html, tc.notSelection)
+			}
+		})
+	}
+}
