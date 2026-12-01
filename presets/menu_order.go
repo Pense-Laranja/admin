@@ -3,6 +3,8 @@ package presets
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
+	"slices"
 	"strings"
 	"sync"
 
@@ -335,9 +337,40 @@ func (b *MenuOrderBuilder) buildMenuGroupActivator(v *MenuGroupBuilder, ctx *web
 	).Attr("v-slot:activator", "{ props }")
 }
 
+type menuItemMatch struct {
+	matched     bool
+	queryParams int
+	exactPath   bool
+	pathLen     int
+}
+
+func (a menuItemMatch) betterThan(b menuItemMatch) bool {
+	if !a.matched {
+		return false
+	}
+	if !b.matched {
+		return true
+	}
+	if a.queryParams != b.queryParams {
+		return a.queryParams > b.queryParams
+	}
+	if a.exactPath != b.exactPath {
+		return a.exactPath
+	}
+	return a.pathLen > b.pathLen
+}
+
 func (b *MenuOrderBuilder) getActiveMenuState(ctx *web.EventContext, inOrderMap map[string]menuOrderItem) (menuGroupSelected, menuItemSelected string) {
-	for _, v := range inOrderMap {
-		if b.isMenuItemActive(v.model, ctx) {
+	var best menuItemMatch
+	var bestURI string
+	for uri, v := range inOrderMap {
+		m := b.matchMenuItem(v.model, ctx)
+		if !m.matched {
+			continue
+		}
+		if !best.matched || m.betterThan(best) || (m == best && uri < bestURI) {
+			best = m
+			bestURI = uri
 			menuGroupSelected = v.groupName
 			menuItemSelected = v.model.label
 		}
@@ -571,23 +604,79 @@ func (b *MenuOrderBuilder) buildMenuComponent(ctx *web.EventContext, menus []h.H
 }
 
 func (b *MenuOrderBuilder) isMenuItemActive(m *ModelBuilder, ctx *web.EventContext) bool {
+	return b.matchMenuItem(m, ctx).matched
+}
+
+func (b *MenuOrderBuilder) matchMenuItem(m *ModelBuilder, ctx *web.EventContext) menuItemMatch {
+	if ctx == nil || ctx.R == nil || ctx.R.URL == nil {
+		return menuItemMatch{}
+	}
 	href := m.Info().ListingHref()
 	if m.link != "" {
 		href = m.link
 	}
-	path := strings.TrimSuffix(ctx.R.URL.Path, "/")
-	if path == "" && href == "/" {
-		return true
+	if href == "" {
+		return menuItemMatch{}
 	}
-	if path == href {
-		return true
+	parsed, err := url.Parse(href)
+	if err != nil || parsed.Scheme != "" || parsed.Host != "" {
+		return menuItemMatch{}
 	}
-	if href == b.p.prefix {
-		return false
+	hrefPath := parsed.Path
+	if hrefPath != "/" {
+		hrefPath = strings.TrimSuffix(hrefPath, "/")
 	}
-	if href != "/" && strings.HasPrefix(path, href) {
-		return true
+	reqPath := strings.TrimSuffix(ctx.R.URL.Path, "/")
+	var prefix string
+	if b.p != nil {
+		prefix = strings.TrimSuffix(b.p.prefix, "/")
 	}
 
-	return false
+	var exactPath bool
+	switch {
+	case hrefPath == "/":
+		if reqPath != "" {
+			return menuItemMatch{}
+		}
+		exactPath = true
+	case hrefPath != "" && reqPath == hrefPath:
+		exactPath = true
+	case hrefPath != "" && hrefPath != prefix && strings.HasPrefix(reqPath, hrefPath):
+		rest := reqPath[len(hrefPath):]
+		if rest[0] != '/' && rest[0] != '#' {
+			return menuItemMatch{}
+		}
+	default:
+		return menuItemMatch{}
+	}
+
+	queryParams := 0
+	if parsed.RawQuery != "" {
+		hrefQuery := parsed.Query()
+		if len(hrefQuery) > 0 {
+			if !exactPath {
+				return menuItemMatch{}
+			}
+			reqQuery := ctx.R.URL.Query()
+			for k, wantVals := range hrefQuery {
+				gotVals, ok := reqQuery[k]
+				if !ok {
+					return menuItemMatch{}
+				}
+				for _, want := range wantVals {
+					if !slices.Contains(gotVals, want) {
+						return menuItemMatch{}
+					}
+					queryParams++
+				}
+			}
+		}
+	}
+
+	return menuItemMatch{
+		matched:     true,
+		queryParams: queryParams,
+		exactPath:   exactPath,
+		pathLen:     len(hrefPath),
+	}
 }

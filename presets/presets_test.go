@@ -69,6 +69,68 @@ func TestIsMenuItemActive(t *testing.T) {
 			}
 		})
 	}
+
+	queryCases := []struct {
+		name     string
+		rawURL   string
+		link     string
+		expected bool
+	}{
+		{
+			name:     "exact query match",
+			rawURL:   "/admin/orders?f_issues=orders-paid-without-invoice",
+			link:     "/admin/orders?f_issues=orders-paid-without-invoice",
+			expected: true,
+		},
+		{
+			name:     "superset query match with plaid reload and extra filters",
+			rawURL:   "/admin/orders?__execute_event__=__reload__&f_issues=orders-paid-without-invoice&f_status=paid",
+			link:     "/admin/orders?f_issues=orders-paid-without-invoice",
+			expected: true,
+		},
+		{
+			name:     "missing query param does not match",
+			rawURL:   "/admin/orders",
+			link:     "/admin/orders?f_issues=orders-paid-without-invoice",
+			expected: false,
+		},
+		{
+			name:     "different query param value does not match",
+			rawURL:   "/admin/orders?f_issues=other-issue",
+			link:     "/admin/orders?f_issues=orders-paid-without-invoice",
+			expected: false,
+		},
+		{
+			name:     "child detail path does not match query-constrained shortcut",
+			rawURL:   "/admin/orders/123?f_issues=orders-paid-without-invoice",
+			link:     "/admin/orders?f_issues=orders-paid-without-invoice",
+			expected: false,
+		},
+		{
+			name:     "path boundary prevents prefix collision",
+			rawURL:   "/order-items",
+			link:     "/order",
+			expected: false,
+		},
+		{
+			name:     "external url does not match local path",
+			rawURL:   "/order",
+			link:     "https://example.com/order",
+			expected: false,
+		},
+	}
+
+	for _, tc := range queryCases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tc.rawURL, http.NoBody)
+			ctx := &web.EventContext{R: req}
+			m := &ModelBuilder{
+				link:      tc.link,
+				modelInfo: &ModelInfo{mb: NewModelBuilder(b, &struct{}{})},
+			}
+			assert.Equal(t, tc.expected, b.menuOrder.isMenuItemActive(m, ctx))
+		})
+	}
 }
 
 // TestMenuGroupDeniedDoesNotLeakChildren guards against a regression where a
